@@ -1,0 +1,26 @@
+## Visual Studio & .NET build output
+[Bb]in/
+[Oo]bj/
+[Dd]ebug/
+[Rr]elease/
+.vs/
+*.suo
+*.user
+*.rsuser
+*.userosscache
+*.sln.docstates
+*.[Cc]ache
+!?*.[Cc]ache/
+*.log
+*.tmp
+*.bak
+*.pdb
+*.nupkg
+*.snupkg
+artifacts/
+publish/
+
+## OS junk
+.DS_Store
+Thumbs.db
+desktop.ini
