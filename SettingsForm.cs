@@ -24,6 +24,7 @@ internal sealed class SettingsForm : Form
     private void InitializeComponent()
     {
         Text = "SubMe Settings";
+        Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
         MinimizeBox = false;

@@ -39,6 +39,7 @@ internal sealed class MainForm : Form
     private void InitializeComponent()
     {
         Text = "SubMe";
+        Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         StartPosition = FormStartPosition.CenterScreen;
         MinimumSize = new Size(640, 380);
         Size = new Size(760, 440);
