@@ -1,0 +1,43 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Build Release (net10.0-windows)
+        run: dotnet build SubMe.csproj -c Release --nologo -v minimal
+
+      - name: Package release archive
+        shell: pwsh
+        run: Compress-Archive -Path 'bin\Release\net10.0-windows\*' -DestinationPath 'SubMe-win-x64.zip' -Force
+
+      - name: Upload artifact (workflow runs)
+        uses: actions/upload-artifact@v4
+        with:
+          name: SubMe-win-x64
+          path: SubMe-win-x64.zip
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: SubMe-win-x64.zip
