@@ -8,9 +8,8 @@ namespace SubMe;
 internal sealed class AppSettings
 {
     public const string RegistryPath = @"Software\NextHex\SubMe";
-    public const string DefaultApiUrl = "https://api.opensubtitles.com/api/v1";
+    public const string ApiUrl = "https://api.opensubtitles.com/api/v1";
 
-    public string ApiUrl { get; set; } = DefaultApiUrl;
     public string ApiKey { get; set; } = GetBuiltInApiKey();
     public string Username { get; set; } = string.Empty;
     public string Password { get; set; } = string.Empty;
@@ -121,7 +120,6 @@ internal sealed class AppSettings
                 return settings;
             }
 
-            settings.ApiUrl = DefaultApiUrl;
             settings.ApiKey = GetBuiltInApiKey();
             settings.Username = UnprotectString(key.GetValue(nameof(Username)) as string);
             settings.Password = UnprotectString(key.GetValue(nameof(Password)) as string);
@@ -294,7 +292,17 @@ internal sealed class AppSettings
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern nint LocalFree(nint hMem);
 
-        public static byte[] Protect(byte[] data)
+        public static byte[] Protect(byte[] data) =>
+            RunBlobOp(data, static (ref DATA_BLOB input, out DATA_BLOB output) =>
+                CryptProtectData(ref input, null, nint.Zero, nint.Zero, nint.Zero, CRYPTPROTECT_UI_FORBIDDEN, out output));
+
+        public static byte[] Unprotect(byte[] protectedData) =>
+            RunBlobOp(protectedData, static (ref DATA_BLOB input, out DATA_BLOB output) =>
+                CryptUnprotectData(ref input, nint.Zero, nint.Zero, nint.Zero, nint.Zero, CRYPTPROTECT_UI_FORBIDDEN, out output));
+
+        private delegate bool DpapiOperation(ref DATA_BLOB input, out DATA_BLOB output);
+
+        private static byte[] RunBlobOp(byte[] data, DpapiOperation operation)
         {
             var inHandle = GCHandle.Alloc(data, GCHandleType.Pinned);
             try
@@ -305,40 +313,7 @@ internal sealed class AppSettings
                     pbData = inHandle.AddrOfPinnedObject()
                 };
 
-                if (!CryptProtectData(ref dataIn, null, nint.Zero, nint.Zero, nint.Zero, CRYPTPROTECT_UI_FORBIDDEN, out var dataOut))
-                {
-                    throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
-                }
-
-                try
-                {
-                    var result = new byte[dataOut.cbData];
-                    Marshal.Copy(dataOut.pbData, result, 0, dataOut.cbData);
-                    return result;
-                }
-                finally
-                {
-                    LocalFree(dataOut.pbData);
-                }
-            }
-            finally
-            {
-                inHandle.Free();
-            }
-        }
-
-        public static byte[] Unprotect(byte[] protectedData)
-        {
-            var inHandle = GCHandle.Alloc(protectedData, GCHandleType.Pinned);
-            try
-            {
-                var dataIn = new DATA_BLOB
-                {
-                    cbData = protectedData.Length,
-                    pbData = inHandle.AddrOfPinnedObject()
-                };
-
-                if (!CryptUnprotectData(ref dataIn, nint.Zero, nint.Zero, nint.Zero, nint.Zero, CRYPTPROTECT_UI_FORBIDDEN, out var dataOut))
+                if (!operation(ref dataIn, out var dataOut))
                 {
                     throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
                 }

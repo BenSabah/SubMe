@@ -46,7 +46,7 @@ internal sealed partial class SettingsForm : Form
         try
         {
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            var languages = await _client.FetchLanguagesAsync(_initialSettings.ApiKey, _initialSettings.ApiUrl, cts.Token);
+            var languages = await _client.FetchLanguagesAsync(_initialSettings.ApiKey, cts.Token);
             PopulateLanguagesDropdown(languages);
         }
         catch
@@ -76,8 +76,7 @@ internal sealed partial class SettingsForm : Form
             Username = _usernameBox.Text.Trim(),
             Password = _passwordBox.Text,
             Languages = _languagesDropdown.GetSelectedCodesCsv(),
-            RenameAsFile = _initialSettings.RenameAsFile,
-            ApiUrl = AppSettings.DefaultApiUrl
+            RenameAsFile = _initialSettings.RenameAsFile
         };
     }
 
@@ -91,7 +90,7 @@ internal sealed partial class SettingsForm : Form
         try
         {
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-            var languages = await _client.FetchLanguagesAsync(candidate.ApiKey, candidate.ApiUrl, cts.Token);
+            var languages = await _client.FetchLanguagesAsync(candidate.ApiKey, cts.Token);
             PopulateLanguagesDropdown(languages);
 
             var statusMessage = $"Connection OK ({languages.Count} supported languages loaded).";
