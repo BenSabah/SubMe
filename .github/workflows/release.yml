@@ -23,6 +23,8 @@ jobs:
           dotnet-version: '10.0.x'
 
       - name: Build Release (net10.0-windows)
+        env:
+          OPENSUBTITLES_API_KEY: ${{ secrets.OPENSUBTITLES_API_KEY }}
         run: dotnet build SubMe.csproj -c Release --nologo -v minimal
 
       - name: Package release archive

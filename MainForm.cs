@@ -1,6 +1,6 @@
 namespace SubMe;
 
-internal sealed class MainForm : Form
+internal sealed partial class MainForm : Form
 {
     private static readonly HashSet<string> SupportedExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -12,152 +12,38 @@ internal sealed class MainForm : Form
     private AppSettings _settings;
     private string? _currentVideoPath;
     private CancellationTokenSource? _activeCts;
-
-    private Label _dropHintLabel = null!;
-    private ListView _resultsList = null!;
-    private Button _downloadButton = null!;
-    private Button _openFileButton = null!;
-    private Button _settingsButton = null!;
-    private Label _statusLabel = null!;
-    private Label _fileLabel = null!;
+    private int _sortColumn = -1;
+    private bool _sortAscending = true;
+    private static readonly string[] ColumnTitles = ["Lang", "Match", "Subtitle / Release", "HI", "Uploaded", "Downloads"];
 
     public MainForm()
     {
         _settings = AppSettings.Load();
         InitializeComponent();
 
+        Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+        _renameAsVideoFileCheckBox.Checked = _settings.RenameAsFile;
+        _statusLabel.Text = _settings.HasApiKey
+            ? $"Languages: {string.Join(", ", _settings.GetEffectiveLanguages())}"
+            : "API key not configured in this build.";
+
+        _resultsList.Columns.Add(ColumnTitles[0], 55);
+        _resultsList.Columns.Add(ColumnTitles[1], 60);
+        _resultsList.Columns.Add(ColumnTitles[2], 328);
+        _resultsList.Columns.Add(ColumnTitles[3], 40, HorizontalAlignment.Center);
+        _resultsList.Columns.Add(ColumnTitles[4], 92, HorizontalAlignment.Center);
+        _resultsList.Columns.Add(ColumnTitles[5], 96, HorizontalAlignment.Right);
+
         if (_settings.WindowWidth is int w && _settings.WindowHeight is int h)
         {
             Size = new Size(w, h);
         }
-
-        FormClosing += MainForm_FormClosing;
-        DragEnter += MainForm_DragEnter;
-        DragDrop += MainForm_DragDrop;
     }
 
-    private void InitializeComponent()
+    private void RenameAsVideoFileCheckBox_CheckedChanged(object? sender, EventArgs e)
     {
-        Text = "SubMe";
-        Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
-        StartPosition = FormStartPosition.CenterScreen;
-        MinimumSize = new Size(640, 380);
-        Size = new Size(760, 440);
-        AllowDrop = true;
-
-        var topPanel = new Panel
-        {
-            Dock = DockStyle.Top,
-            Height = 40,
-            Padding = new Padding(10, 8, 10, 4)
-        };
-
-        _fileLabel = new Label
-        {
-            Dock = DockStyle.Fill,
-            AutoEllipsis = true,
-            TextAlign = ContentAlignment.MiddleLeft,
-            Text = "No video file loaded",
-            ForeColor = SystemColors.GrayText
-        };
-
-        _openFileButton = new Button
-        {
-            Dock = DockStyle.Right,
-            Width = 90,
-            Text = "Open File...",
-            Margin = new Padding(4, 0, 0, 0)
-        };
-        _openFileButton.Click += OpenFileButton_Click;
-
-        _settingsButton = new Button
-        {
-            Dock = DockStyle.Right,
-            Width = 80,
-            Text = "Settings",
-            Margin = new Padding(4, 0, 0, 0)
-        };
-        _settingsButton.Click += SettingsButton_Click;
-
-        topPanel.Controls.Add(_fileLabel);
-        topPanel.Controls.Add(_openFileButton);
-        topPanel.Controls.Add(_settingsButton);
-
-        var bottomPanel = new Panel
-        {
-            Dock = DockStyle.Bottom,
-            Height = 46,
-            Padding = new Padding(10, 6, 10, 10)
-        };
-
-        _statusLabel = new Label
-        {
-            Dock = DockStyle.Fill,
-            AutoEllipsis = true,
-            TextAlign = ContentAlignment.MiddleLeft,
-            Text = _settings.HasApiKey
-                ? $"Languages: {string.Join(", ", _settings.GetEffectiveLanguages())}"
-                : "API key not set — click Settings to configure."
-        };
-
-        _downloadButton = new Button
-        {
-            Dock = DockStyle.Right,
-            Width = 110,
-            Text = "Download",
-            Enabled = false
-        };
-        _downloadButton.Click += DownloadButton_Click;
-
-        bottomPanel.Controls.Add(_statusLabel);
-        bottomPanel.Controls.Add(_downloadButton);
-
-        var centerPanel = new Panel
-        {
-            Dock = DockStyle.Fill,
-            Padding = new Padding(10, 4, 10, 4),
-            AllowDrop = true
-        };
-        centerPanel.DragEnter += MainForm_DragEnter;
-        centerPanel.DragDrop += MainForm_DragDrop;
-
-        _dropHintLabel = new Label
-        {
-            Dock = DockStyle.Fill,
-            TextAlign = ContentAlignment.MiddleCenter,
-            Font = new Font(Font.FontFamily, 12f, FontStyle.Regular),
-            ForeColor = SystemColors.GrayText,
-            BorderStyle = BorderStyle.FixedSingle,
-            Text = "Drop a supported video file here\r\n(.mkv, .mp4, .avi, .mov, .wmv, .webm, ...)",
-            AllowDrop = true
-        };
-        _dropHintLabel.DragEnter += MainForm_DragEnter;
-        _dropHintLabel.DragDrop += MainForm_DragDrop;
-
-        _resultsList = new ListView
-        {
-            Dock = DockStyle.Fill,
-            View = View.Details,
-            FullRowSelect = true,
-            MultiSelect = false,
-            GridLines = true,
-            Visible = false,
-            AllowDrop = true
-        };
-        _resultsList.Columns.Add("Lang", 60);
-        _resultsList.Columns.Add("Match", 65);
-        _resultsList.Columns.Add("Subtitle / Release", 480);
-        _resultsList.Columns.Add("Downloads", 85, HorizontalAlignment.Right);
-        _resultsList.SelectedIndexChanged += ResultsList_SelectedIndexChanged;
-        _resultsList.DragEnter += MainForm_DragEnter;
-        _resultsList.DragDrop += MainForm_DragDrop;
-
-        centerPanel.Controls.Add(_resultsList);
-        centerPanel.Controls.Add(_dropHintLabel);
-
-        Controls.Add(centerPanel);
-        Controls.Add(bottomPanel);
-        Controls.Add(topPanel);
+        _settings.RenameAsFile = _renameAsVideoFileCheckBox.Checked;
+        AppSettings.SaveRenameAsFile(_settings.RenameAsFile);
     }
 
     private void MainForm_FormClosing(object? sender, FormClosingEventArgs e)
@@ -228,13 +114,71 @@ internal sealed class MainForm : Form
             _settings = AppSettings.Load();
             SetStatus(_settings.HasApiKey
                 ? $"Settings saved. Languages: {string.Join(", ", _settings.GetEffectiveLanguages())}"
-                : "API key not set — click Settings to configure.");
+                : "API key not configured in this build.");
         }
     }
 
     private void ResultsList_SelectedIndexChanged(object? sender, EventArgs e)
     {
         _downloadButton.Enabled = _resultsList.SelectedItems.Count > 0 && _currentVideoPath is not null;
+    }
+
+    private void ResultsList_ColumnClick(object? sender, ColumnClickEventArgs e)
+    {
+        if (e.Column == _sortColumn)
+        {
+            _sortAscending = !_sortAscending;
+        }
+        else
+        {
+            _sortColumn = e.Column;
+            // Start numeric/date columns descending (newest / most downloads first)
+            _sortAscending = e.Column is not (4 or 5);
+        }
+
+        UpdateColumnSortIndicators();
+        _resultsList.ListViewItemSorter = new SubtitleItemComparer(_sortColumn, _sortAscending);
+        _resultsList.Sort();
+    }
+
+    private void UpdateColumnSortIndicators()
+    {
+        for (int i = 0; i < _resultsList.Columns.Count && i < ColumnTitles.Length; i++)
+        {
+            _resultsList.Columns[i].Text = i == _sortColumn
+                ? $"{ColumnTitles[i]} {(_sortAscending ? "▲" : "▼")}"
+                : ColumnTitles[i];
+        }
+    }
+
+    private sealed class SubtitleItemComparer(int column, bool ascending) : System.Collections.IComparer
+    {
+        public int Compare(object? x, object? y)
+        {
+            if (x is not ListViewItem lx || y is not ListViewItem ly ||
+                lx.Tag is not SubtitleResult a || ly.Tag is not SubtitleResult b)
+            {
+                return 0;
+            }
+
+            int result = column switch
+            {
+                0 => string.Compare(a.Language, b.Language, StringComparison.OrdinalIgnoreCase),
+                1 => a.MovieHashMatch.CompareTo(b.MovieHashMatch),
+                2 => string.Compare(GetDisplayName(a), GetDisplayName(b), StringComparison.OrdinalIgnoreCase),
+                3 => a.HearingImpaired.CompareTo(b.HearingImpaired),
+                4 => Nullable.Compare(a.UploadDate, b.UploadDate),
+                5 => a.DownloadCount.CompareTo(b.DownloadCount),
+                _ => 0
+            };
+
+            return ascending ? result : -result;
+        }
+
+        private static string GetDisplayName(SubtitleResult s)
+        {
+            return !string.IsNullOrWhiteSpace(s.FileName) ? s.FileName : s.Release;
+        }
     }
 
     private async void DownloadButton_Click(object? sender, EventArgs e)
@@ -256,8 +200,8 @@ internal sealed class MainForm : Form
         try
         {
             var result = await _client.DownloadSubtitleAsync(_settings, subtitle, _currentVideoPath, cts.Token);
-            var quotaNote = result.RemainingQuota is int rem ? $" (remaining quota: {rem})" : string.Empty;
-            SetStatus($"Saved: {Path.GetFileName(result.SavedPath)}{quotaNote}");
+            var quotaPrefix = result.RemainingQuota is int rem ? $" ({rem} left)" : string.Empty;
+            SetStatus($"Saved{quotaPrefix}: {Path.GetFileName(result.SavedPath)}");
         }
         catch (OperationCanceledException)
         {
@@ -278,18 +222,8 @@ internal sealed class MainForm : Form
     {
         if (!_settings.HasApiKey)
         {
-            SetStatus("Please configure your OpenSubtitles API key in Settings.");
-            using var settingsForm = new SettingsForm(_settings);
-            if (settingsForm.ShowDialog(this) != DialogResult.OK)
-            {
-                return;
-            }
-
-            _settings = AppSettings.Load();
-            if (!_settings.HasApiKey)
-            {
-                return;
-            }
+            SetStatus("API key not configured in this build.");
+            return;
         }
 
         _currentVideoPath = videoPath;
@@ -315,6 +249,11 @@ internal sealed class MainForm : Form
             var fallbackName = Path.GetFileNameWithoutExtension(videoPath);
             var results = await _client.SearchByHashOrNameAsync(_settings, hash, fallbackName, languages, cts.Token);
 
+            _resultsList.ListViewItemSorter = null;
+            _sortColumn = -1;
+            _sortAscending = true;
+            UpdateColumnSortIndicators();
+
             _resultsList.BeginUpdate();
             try
             {
@@ -327,6 +266,8 @@ internal sealed class MainForm : Form
                     var item = new ListViewItem(sub.Language);
                     item.SubItems.Add(sub.MovieHashMatch ? "Hash" : "Name");
                     item.SubItems.Add(displayName);
+                    item.SubItems.Add(sub.HearingImpaired ? "✓" : string.Empty);
+                    item.SubItems.Add(sub.UploadDate?.ToString("yyyy-MM-dd") ?? string.Empty);
                     item.SubItems.Add(sub.DownloadCount.ToString("N0"));
                     item.Tag = sub;
                     _resultsList.Items.Add(item);

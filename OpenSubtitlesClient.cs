@@ -10,7 +10,11 @@ internal sealed record SubtitleResult(
     string Release,
     string Language,
     bool MovieHashMatch,
-    int DownloadCount);
+    int DownloadCount,
+    bool HearingImpaired,
+    DateTimeOffset? UploadDate);
+
+internal sealed record LanguageOption(string Code, string Name);
 
 internal sealed record DownloadResult(string SavedPath, int? RemainingQuota, string? Message);
 
@@ -72,53 +76,6 @@ internal sealed class OpenSubtitlesClient
         return totalRead;
     }
 
-    public async Task<string?> LoginAsync(AppSettings settings, CancellationToken ct)
-    {
-        if (string.IsNullOrWhiteSpace(settings.ApiKey))
-        {
-            throw new InvalidOperationException("OpenSubtitles API key is required.");
-        }
-
-        if (string.IsNullOrWhiteSpace(settings.Username) || string.IsNullOrWhiteSpace(settings.Password))
-        {
-            return null;
-        }
-
-        var tokenKey = $"{settings.ApiUrl}|{settings.ApiKey}|{settings.Username}";
-        if (!string.IsNullOrEmpty(_cachedToken) && string.Equals(_cachedTokenKey, tokenKey, StringComparison.Ordinal))
-        {
-            return _cachedToken;
-        }
-
-        var url = $"{NormalizeBaseUrl(settings.ApiUrl)}/login";
-        var payload = JsonSerializer.Serialize(new
-        {
-            username = settings.Username,
-            password = settings.Password
-        });
-
-        using var request = CreateRequest(HttpMethod.Post, url, settings.ApiKey, bearerToken: null);
-        request.Content = new StringContent(payload, Encoding.UTF8, "application/json");
-
-        using var response = await Http.SendAsync(request, ct);
-        var body = await response.Content.ReadAsStringAsync(ct);
-
-        if (!response.IsSuccessStatusCode)
-        {
-            throw new HttpRequestException($"Login failed ({(int)response.StatusCode}): {ExtractErrorMessage(body)}");
-        }
-
-        using var doc = JsonDocument.Parse(body);
-        if (doc.RootElement.TryGetProperty("token", out var tokenEl) && tokenEl.ValueKind == JsonValueKind.String)
-        {
-            _cachedToken = tokenEl.GetString();
-            _cachedTokenKey = tokenKey;
-            return _cachedToken;
-        }
-
-        throw new InvalidOperationException("Login response did not contain a session token.");
-    }
-
     public async Task<List<SubtitleResult>> SearchByHashOrNameAsync(
         AppSettings settings,
         string movieHash,
@@ -151,31 +108,142 @@ internal sealed class OpenSubtitlesClient
         return SortResults(queryResults);
     }
 
-    public async Task TestConnectionAsync(AppSettings settings, CancellationToken ct)
+    public async Task<List<LanguageOption>> FetchLanguagesAsync(string apiKey, string? apiUrl, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(settings.ApiKey))
+        if (string.IsNullOrWhiteSpace(apiKey))
         {
             throw new InvalidOperationException("API key is required.");
         }
 
-        _cachedToken = null;
-        _cachedTokenKey = null;
-
-        if (!string.IsNullOrWhiteSpace(settings.Username) && !string.IsNullOrWhiteSpace(settings.Password))
-        {
-            await LoginAsync(settings, ct);
-            return;
-        }
-
-        var langsParam = Uri.EscapeDataString(string.Join(",", settings.GetEffectiveLanguages()));
-        var url = $"{NormalizeBaseUrl(settings.ApiUrl)}/subtitles?languages={langsParam}";
-        using var request = CreateRequest(HttpMethod.Get, url, settings.ApiKey, bearerToken: null);
+        var url = $"{NormalizeBaseUrl(apiUrl)}/infos/languages";
+        using var request = CreateRequest(HttpMethod.Get, url, apiKey.Trim(), bearerToken: null);
         using var response = await Http.SendAsync(request, ct);
+        var body = await response.Content.ReadAsStringAsync(ct);
         if (!response.IsSuccessStatusCode)
         {
-            var body = await response.Content.ReadAsStringAsync(ct);
-            throw new HttpRequestException($"Connection failed ({(int)response.StatusCode}): {ExtractErrorMessage(body)}");
+            throw new HttpRequestException($"API key check failed ({(int)response.StatusCode}): {ExtractErrorMessage(body)}");
         }
+
+        var list = new List<LanguageOption>();
+        using var doc = JsonDocument.Parse(body);
+        if (doc.RootElement.TryGetProperty("data", out var dataEl) && dataEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in dataEl.EnumerateArray())
+            {
+                var code = item.TryGetProperty("language_code", out var cEl) && cEl.ValueKind == JsonValueKind.String
+                    ? cEl.GetString()?.Trim().ToLowerInvariant()
+                    : null;
+                var name = item.TryGetProperty("language_name", out var nEl) && nEl.ValueKind == JsonValueKind.String
+                    ? nEl.GetString()?.Trim()
+                    : null;
+
+                if (!string.IsNullOrWhiteSpace(code) && !string.IsNullOrWhiteSpace(name))
+                {
+                    list.Add(new LanguageOption(code, name));
+                }
+            }
+        }
+
+        return list;
+    }
+
+    public async Task<(string? Token, int? AllowedDownloads)> LoginAsync(AppSettings settings, CancellationToken ct, bool forceRefresh = false)
+    {
+        if (string.IsNullOrWhiteSpace(settings.ApiKey))
+        {
+            throw new InvalidOperationException("OpenSubtitles API key is required.");
+        }
+
+        if (string.IsNullOrWhiteSpace(settings.Username) || string.IsNullOrWhiteSpace(settings.Password))
+        {
+            return (null, null);
+        }
+
+        if (!forceRefresh && settings.HasValidBearerToken())
+        {
+            _cachedToken = settings.BearerToken;
+            return (_cachedToken, null);
+        }
+
+        var tokenKey = $"{NormalizeBaseUrl(settings.ApiUrl)}|{settings.ApiKey}|{settings.Username}";
+        if (!forceRefresh && !string.IsNullOrEmpty(_cachedToken) && string.Equals(_cachedTokenKey, tokenKey, StringComparison.Ordinal))
+        {
+            return (_cachedToken, null);
+        }
+
+        var url = $"{NormalizeBaseUrl(settings.ApiUrl)}/login";
+        var payload = JsonSerializer.Serialize(new
+        {
+            username = settings.Username,
+            password = settings.Password
+        });
+
+        using var request = CreateRequest(HttpMethod.Post, url, settings.ApiKey, bearerToken: null);
+        request.Content = new StringContent(payload, Encoding.UTF8, "application/json");
+
+        using var response = await Http.SendAsync(request, ct);
+        var body = await response.Content.ReadAsStringAsync(ct);
+        if (!response.IsSuccessStatusCode)
+        {
+            throw new HttpRequestException($"Login failed ({(int)response.StatusCode}): {ExtractErrorMessage(body)}");
+        }
+
+        using var doc = JsonDocument.Parse(body);
+        var root = doc.RootElement;
+        if (!root.TryGetProperty("token", out var tokenEl) || tokenEl.ValueKind != JsonValueKind.String)
+        {
+            throw new InvalidOperationException("Login response did not contain a session token.");
+        }
+
+        int? allowed = null;
+        if (root.TryGetProperty("user", out var userEl) &&
+            userEl.ValueKind == JsonValueKind.Object &&
+            userEl.TryGetProperty("allowed_downloads", out var allowEl) &&
+            allowEl.TryGetInt32(out var allowVal))
+        {
+            allowed = allowVal;
+        }
+
+        var token = tokenEl.GetString() ?? string.Empty;
+        var exp = TryParseJwtExp(token) ?? DateTimeOffset.UtcNow.AddHours(23).ToUnixTimeSeconds();
+        _cachedToken = token;
+        _cachedTokenKey = tokenKey;
+        settings.BearerToken = token;
+        settings.BearerExp = exp;
+        AppSettings.SaveBearerToken(token, exp);
+        return (_cachedToken, allowed);
+    }
+
+    private static long? TryParseJwtExp(string jwt)
+    {
+        try
+        {
+            var parts = jwt.Split('.');
+            if (parts.Length < 2)
+            {
+                return null;
+            }
+
+            var payloadB64 = parts[1].Replace('-', '+').Replace('_', '/');
+            switch (payloadB64.Length % 4)
+            {
+                case 2: payloadB64 += "=="; break;
+                case 3: payloadB64 += "="; break;
+            }
+
+            var jsonBytes = Convert.FromBase64String(payloadB64);
+            using var doc = JsonDocument.Parse(jsonBytes);
+            if (doc.RootElement.TryGetProperty("exp", out var expEl) && expEl.TryGetInt64(out var exp))
+            {
+                return exp;
+            }
+        }
+        catch
+        {
+            // Fall back if token format is unexpected.
+        }
+
+        return null;
     }
 
     public async Task<DownloadResult> DownloadSubtitleAsync(
@@ -189,11 +257,11 @@ internal sealed class OpenSubtitlesClient
             throw new InvalidOperationException("OpenSubtitles API key is not configured.");
         }
 
-        var token = await LoginAsync(settings, ct);
+        var (token, _) = await LoginAsync(settings, ct);
         var url = $"{NormalizeBaseUrl(settings.ApiUrl)}/download";
         var payload = JsonSerializer.Serialize(new { file_id = subtitle.FileId });
 
-        using var request = CreateRequest(HttpMethod.Post, url, settings.ApiKey, token);
+        using var request = CreateRequest(HttpMethod.Post, url, settings.ApiKey, bearerToken: token);
         request.Content = new StringContent(payload, Encoding.UTF8, "application/json");
 
         using var response = await Http.SendAsync(request, ct);
@@ -232,7 +300,22 @@ internal sealed class OpenSubtitlesClient
             ?? throw new InvalidOperationException("Could not determine folder for the dropped video file.");
         var videoStem = Path.GetFileNameWithoutExtension(videoFilePath);
         var safeLang = SanitizeFileSegment(subtitle.Language);
-        var outputPath = Path.Combine(targetDir, $"{videoStem}.{safeLang}{ext}");
+
+        string outputFileName;
+        if (settings.RenameAsFile)
+        {
+            outputFileName = $"{videoStem}.{safeLang}{ext}";
+        }
+        else
+        {
+            var rawName = Path.GetFileName(string.IsNullOrWhiteSpace(remoteFileName) ? subtitle.FileName : remoteFileName);
+            var safeRemote = SanitizeFileSegment(rawName);
+            outputFileName = string.IsNullOrWhiteSpace(safeRemote) || safeRemote == "sub"
+                ? $"{videoStem}.{safeLang}{ext}"
+                : safeRemote;
+        }
+
+        var outputPath = Path.Combine(targetDir, outputFileName);
 
         using var fileResponse = await Http.GetAsync(downloadLink, ct);
         fileResponse.EnsureSuccessStatusCode();
@@ -278,6 +361,14 @@ internal sealed class OpenSubtitlesClient
             var downloads = attrs.TryGetProperty("download_count", out var dEl) && dEl.TryGetInt32(out var dVal)
                 ? dVal
                 : 0;
+            var hearingImpaired = attrs.TryGetProperty("hearing_impaired", out var hiEl) && hiEl.ValueKind == JsonValueKind.True;
+            DateTimeOffset? uploadDate = null;
+            if (attrs.TryGetProperty("upload_date", out var uEl) &&
+                uEl.ValueKind == JsonValueKind.String &&
+                DateTimeOffset.TryParse(uEl.GetString(), out var parsedDate))
+            {
+                uploadDate = parsedDate;
+            }
 
             if (!attrs.TryGetProperty("files", out var filesEl) || filesEl.ValueKind != JsonValueKind.Array)
             {
@@ -295,7 +386,7 @@ internal sealed class OpenSubtitlesClient
                     ? fnEl.GetString() ?? string.Empty
                     : string.Empty;
 
-                results.Add(new SubtitleResult(fileId, fileName, release, lang, hashMatch, downloads));
+                results.Add(new SubtitleResult(fileId, fileName, release, lang, hashMatch, downloads, hearingImpaired, uploadDate));
             }
         }
 
@@ -305,10 +396,17 @@ internal sealed class OpenSubtitlesClient
     private static List<SubtitleResult> SortResults(List<SubtitleResult> results)
     {
         return results
-            .OrderByDescending(static r => r.MovieHashMatch)
+            .OrderBy(static r => IsEnglish(r.Language))
+            .ThenByDescending(static r => r.MovieHashMatch)
             .ThenBy(static r => r.Language, StringComparer.OrdinalIgnoreCase)
             .ThenByDescending(static r => r.DownloadCount)
             .ToList();
+    }
+
+    private static bool IsEnglish(string language)
+    {
+        return language.Equals("en", StringComparison.OrdinalIgnoreCase)
+            || language.StartsWith("en-", StringComparison.OrdinalIgnoreCase);
     }
 
     private static HttpRequestMessage CreateRequest(HttpMethod method, string url, string apiKey, string? bearerToken)

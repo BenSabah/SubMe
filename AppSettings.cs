@@ -11,14 +11,28 @@ internal sealed class AppSettings
     public const string DefaultApiUrl = "https://api.opensubtitles.com/api/v1";
 
     public string ApiUrl { get; set; } = DefaultApiUrl;
-    public string ApiKey { get; set; } = string.Empty;
+    public string ApiKey { get; set; } = GetBuiltInApiKey();
     public string Username { get; set; } = string.Empty;
     public string Password { get; set; } = string.Empty;
     public string Languages { get; set; } = string.Empty;
+    public bool RenameAsFile { get; set; } = true;
+    public string BearerToken { get; set; } = string.Empty;
+    public long BearerExp { get; set; }
     public int? WindowWidth { get; set; }
     public int? WindowHeight { get; set; }
 
     public bool HasApiKey => !string.IsNullOrWhiteSpace(ApiKey);
+
+    public bool HasValidBearerToken()
+    {
+        return !string.IsNullOrWhiteSpace(BearerToken)
+            && BearerExp > DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 60;
+    }
+
+    public static string GetBuiltInApiKey()
+    {
+        return BuildConfig.GetApiKey();
+    }
 
     public IReadOnlyList<string> GetEffectiveLanguages()
     {
@@ -56,6 +70,46 @@ internal sealed class AppSettings
         return list;
     }
 
+    public static IReadOnlyList<string> GetPreferredOsLanguageCodes()
+    {
+        var list = new List<string>();
+
+        void AddCode(string? code)
+        {
+            if (string.IsNullOrWhiteSpace(code))
+            {
+                return;
+            }
+
+            var normalized = code.Trim().ToLowerInvariant();
+            if (normalized != "iv" && !list.Contains(normalized, StringComparer.OrdinalIgnoreCase))
+            {
+                list.Add(normalized);
+            }
+        }
+
+        // 1. OS Display / UI language first
+        AddCode(CultureInfo.CurrentUICulture.TwoLetterISOLanguageName);
+
+        // 2. Installed keyboard / input languages next
+        try
+        {
+            foreach (InputLanguage inputLang in InputLanguage.InstalledInputLanguages)
+            {
+                AddCode(inputLang.Culture.TwoLetterISOLanguageName);
+            }
+        }
+        catch
+        {
+            // Ignore if input language enumeration is unavailable.
+        }
+
+        // 3. Always ensure English is prioritized
+        AddCode("en");
+
+        return list;
+    }
+
     public static AppSettings Load()
     {
         var settings = new AppSettings();
@@ -67,16 +121,20 @@ internal sealed class AppSettings
                 return settings;
             }
 
-            var apiUrl = key.GetValue(nameof(ApiUrl)) as string;
-            if (!string.IsNullOrWhiteSpace(apiUrl))
-            {
-                settings.ApiUrl = apiUrl.Trim().TrimEnd('/');
-            }
-
-            settings.ApiKey = UnprotectString(key.GetValue(nameof(ApiKey)) as string);
-            settings.Username = (key.GetValue(nameof(Username)) as string ?? string.Empty).Trim();
+            settings.ApiUrl = DefaultApiUrl;
+            settings.ApiKey = GetBuiltInApiKey();
+            settings.Username = UnprotectString(key.GetValue(nameof(Username)) as string);
             settings.Password = UnprotectString(key.GetValue(nameof(Password)) as string);
             settings.Languages = (key.GetValue(nameof(Languages)) as string ?? string.Empty).Trim();
+            settings.BearerToken = UnprotectString(key.GetValue(nameof(BearerToken)) as string);
+            if (key.GetValue(nameof(BearerExp)) is long exp)
+            {
+                settings.BearerExp = exp;
+            }
+            if (key.GetValue(nameof(RenameAsFile)) is int renameFlag)
+            {
+                settings.RenameAsFile = renameFlag != 0;
+            }
 
             if (key.GetValue("ResultsWidth") is int w && w >= 480)
             {
@@ -93,6 +151,11 @@ internal sealed class AppSettings
             // Keep defaults if registry is inaccessible.
         }
 
+        if (string.IsNullOrWhiteSpace(settings.ApiKey))
+        {
+            settings.ApiKey = GetBuiltInApiKey();
+        }
+
         return settings;
     }
 
@@ -101,15 +164,10 @@ internal sealed class AppSettings
         using var key = Registry.CurrentUser.CreateSubKey(RegistryPath)
             ?? throw new InvalidOperationException("Could not open registry key for writing.");
 
-        var normalizedUrl = string.IsNullOrWhiteSpace(ApiUrl)
-            ? DefaultApiUrl
-            : ApiUrl.Trim().TrimEnd('/');
-
-        key.SetValue(nameof(ApiUrl), normalizedUrl, RegistryValueKind.String);
-        key.SetValue(nameof(ApiKey), ProtectString(ApiKey), RegistryValueKind.String);
-        key.SetValue(nameof(Username), Username.Trim(), RegistryValueKind.String);
+        key.SetValue(nameof(Username), ProtectString(Username.Trim()), RegistryValueKind.String);
         key.SetValue(nameof(Password), ProtectString(Password), RegistryValueKind.String);
         key.SetValue(nameof(Languages), Languages.Trim(), RegistryValueKind.String);
+        key.SetValue(nameof(RenameAsFile), RenameAsFile ? 1 : 0, RegistryValueKind.DWord);
     }
 
     public static void SaveWindowSize(int width, int height)
@@ -128,6 +186,38 @@ internal sealed class AppSettings
         catch
         {
             // Non-critical UI persistence failure.
+        }
+    }
+
+    public static void SaveRenameAsFile(bool renameAsFile)
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.CreateSubKey(RegistryPath);
+            key?.SetValue(nameof(RenameAsFile), renameAsFile ? 1 : 0, RegistryValueKind.DWord);
+        }
+        catch
+        {
+            // Non-critical UI persistence failure.
+        }
+    }
+
+    public static void SaveBearerToken(string token, long expUnixSeconds)
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.CreateSubKey(RegistryPath);
+            if (key is null)
+            {
+                return;
+            }
+
+            key.SetValue(nameof(BearerToken), ProtectString(token), RegistryValueKind.String);
+            key.SetValue(nameof(BearerExp), expUnixSeconds, RegistryValueKind.QWord);
+        }
+        catch
+        {
+            // Non-critical persistence failure.
         }
     }
 

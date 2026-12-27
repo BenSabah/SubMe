@@ -9,4 +9,68 @@
     <ApplicationIcon>Assets\icon.ico</ApplicationIcon>
   </PropertyGroup>
 
+  <UsingTask TaskName="GenerateObfuscatedKey"
+             TaskFactory="RoslynCodeTaskFactory"
+             AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <ApiKey ParameterType="System.String" Required="false" />
+      <OutputPath ParameterType="System.String" Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System" />
+      <Using Namespace="System.IO" />
+      <Using Namespace="System.Security.Cryptography" />
+      <Using Namespace="System.Text" />
+      <Code Type="Fragment" Language="cs">
+<![CDATA[
+        var raw = ApiKey ?? string.Empty;
+        var bytes = Encoding.UTF8.GetBytes(raw);
+        var mask = new byte[bytes.Length == 0 ? 1 : bytes.Length];
+        if (bytes.Length > 0)
+        {
+            using (var rng = RandomNumberGenerator.Create())
+            {
+                rng.GetBytes(mask);
+            }
+            for (int i = 0; i < bytes.Length; i++)
+                bytes[i] = (byte)(bytes[i] ^ mask[i]);
+        }
+        string Fmt(byte[] data) => string.Join(", ", Array.ConvertAll(data, b => $"0x{b:X2}"));
+        var code =
+            "namespace SubMe;\n" +
+            "internal static class BuildConfig\n" +
+            "{\n" +
+            $"    private static readonly byte[] Data = [{Fmt(bytes)}];\n" +
+            $"    private static readonly byte[] Mask = [{Fmt(mask)}];\n" +
+            "    public static string GetApiKey()\n" +
+            "    {\n" +
+            "        if (Data.Length == 0) return string.Empty;\n" +
+            "        var decoded = new byte[Data.Length];\n" +
+            "        for (int i = 0; i < Data.Length; i++)\n" +
+            "            decoded[i] = (byte)(Data[i] ^ Mask[i]);\n" +
+            "        return System.Text.Encoding.UTF8.GetString(decoded);\n" +
+            "    }\n" +
+            "}\n";
+        Directory.CreateDirectory(Path.GetDirectoryName(OutputPath)!);
+        File.WriteAllText(OutputPath, code, Encoding.UTF8);
+]]>
+      </Code>
+    </Task>
+  </UsingTask>
+
+  <Target Name="InjectOpenSubtitlesApiKey" BeforeTargets="CoreCompile">
+    <PropertyGroup>
+      <_DotEnvPath>$(MSBuildProjectDirectory)\.env</_DotEnvPath>
+      <_DotEnvContent Condition="Exists('$(_DotEnvPath)')">$([System.IO.File]::ReadAllText('$(_DotEnvPath)'))</_DotEnvContent>
+      <_EnvApiKey>$(OPENSUBTITLES_API_KEY)</_EnvApiKey>
+      <_EnvApiKey Condition="'$(_EnvApiKey)' == '' and '$(_DotEnvContent)' != ''">$([System.Text.RegularExpressions.Regex]::Match('$(_DotEnvContent)', '(?m)^OPENSUBTITLES_API_KEY\s*=\s*(.+?)\s*$').Groups[1].Value.Trim().Trim('&quot;').Trim(&quot;'&quot;))</_EnvApiKey>
+      <_GeneratedSecretFile>$(IntermediateOutputPath)OpenSubtitlesApiKey.g.cs</_GeneratedSecretFile>
+    </PropertyGroup>
+    <GenerateObfuscatedKey ApiKey="$(_EnvApiKey)" OutputPath="$(_GeneratedSecretFile)" />
+    <ItemGroup>
+      <Compile Include="$(_GeneratedSecretFile)" />
+      <FileWrites Include="$(_GeneratedSecretFile)" />
+    </ItemGroup>
+  </Target>
+
 </Project>

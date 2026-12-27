@@ -1,128 +1,122 @@
 namespace SubMe;
 
-internal sealed class SettingsForm : Form
+internal sealed partial class SettingsForm : Form
 {
     private readonly AppSettings _initialSettings;
     private readonly OpenSubtitlesClient _client = new();
-
-    private TextBox _apiKeyBox = null!;
-    private TextBox _usernameBox = null!;
-    private TextBox _passwordBox = null!;
-    private TextBox _apiUrlBox = null!;
-    private TextBox _languagesBox = null!;
-    private Button _testButton = null!;
-    private Button _saveButton = null!;
-    private Button _cancelButton = null!;
 
     public SettingsForm(AppSettings settings)
     {
         _initialSettings = settings;
         InitializeComponent();
+
+        Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+        var defaultLangs = string.Join(",", AppSettings.GetDefaultLanguages());
+        _languagesDropdown.SetPlaceholder($"{defaultLangs} (loading languages...)");
         LoadValues();
     }
 
-    private void InitializeComponent()
+    private void Credentials_TextChanged(object? sender, EventArgs e)
     {
-        Text = "SubMe Settings";
-        Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
-        FormBorderStyle = FormBorderStyle.FixedDialog;
-        MaximizeBox = false;
-        MinimizeBox = false;
-        StartPosition = FormStartPosition.CenterParent;
-        ClientSize = new Size(500, 235);
-
-        int labelX = 14;
-        int inputX = 130;
-        int inputWidth = 352;
-        int y = 16;
-        int rowStep = 34;
-
-        Controls.Add(new Label { Left = labelX, Top = y + 3, Width = 110, Text = "API Key (required):" });
-        _apiKeyBox = new TextBox { Left = inputX, Top = y, Width = inputWidth, UseSystemPasswordChar = true };
-        Controls.Add(_apiKeyBox);
-        y += rowStep;
-
-        Controls.Add(new Label { Left = labelX, Top = y + 3, Width = 110, Text = "Username (optional):" });
-        _usernameBox = new TextBox { Left = inputX, Top = y, Width = inputWidth };
-        Controls.Add(_usernameBox);
-        y += rowStep;
-
-        Controls.Add(new Label { Left = labelX, Top = y + 3, Width = 110, Text = "Password (optional):" });
-        _passwordBox = new TextBox { Left = inputX, Top = y, Width = inputWidth, UseSystemPasswordChar = true };
-        Controls.Add(_passwordBox);
-        y += rowStep;
-
-        var defaultLangs = string.Join(",", AppSettings.GetDefaultLanguages());
-        Controls.Add(new Label { Left = labelX, Top = y + 3, Width = 110, Text = "Languages:" });
-        _languagesBox = new TextBox { Left = inputX, Top = y, Width = inputWidth, PlaceholderText = defaultLangs };
-        Controls.Add(_languagesBox);
-        y += rowStep;
-
-        Controls.Add(new Label { Left = labelX, Top = y + 3, Width = 110, Text = "API Base URL:" });
-        _apiUrlBox = new TextBox { Left = inputX, Top = y, Width = inputWidth };
-        Controls.Add(_apiUrlBox);
-        y += rowStep + 10;
-
-        _testButton = new Button { Left = labelX, Top = y, Width = 120, Height = 28, Text = "Test Connection" };
-        _testButton.Click += TestButton_Click;
-        Controls.Add(_testButton);
-
-        _saveButton = new Button { Left = 312, Top = y, Width = 80, Height = 28, Text = "Save" };
-        _saveButton.Click += SaveButton_Click;
-        Controls.Add(_saveButton);
-
-        _cancelButton = new Button { Left = 402, Top = y, Width = 80, Height = 28, Text = "Cancel", DialogResult = DialogResult.Cancel };
-        Controls.Add(_cancelButton);
-
-        AcceptButton = _saveButton;
-        CancelButton = _cancelButton;
+        UpdateConnectButtonState();
     }
 
     private void LoadValues()
     {
-        _apiKeyBox.Text = _initialSettings.ApiKey;
         _usernameBox.Text = _initialSettings.Username;
         _passwordBox.Text = _initialSettings.Password;
-        _languagesBox.Text = _initialSettings.Languages;
-        _apiUrlBox.Text = string.IsNullOrWhiteSpace(_initialSettings.ApiUrl)
-            ? AppSettings.DefaultApiUrl
-            : _initialSettings.ApiUrl;
+        _languagesDropdown.SetSelectedCodesRaw(_initialSettings.Languages);
+        UpdateConnectButtonState();
+    }
+
+    private void UpdateConnectButtonState()
+    {
+        _checkButton.Enabled =
+            !string.IsNullOrWhiteSpace(_usernameBox.Text) &&
+            !string.IsNullOrWhiteSpace(_passwordBox.Text);
+    }
+
+    private async void SettingsForm_Load(object? sender, EventArgs e)
+    {
+        if (!_initialSettings.HasApiKey)
+        {
+            return;
+        }
+
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            var languages = await _client.FetchLanguagesAsync(_initialSettings.ApiKey, _initialSettings.ApiUrl, cts.Token);
+            PopulateLanguagesDropdown(languages);
+        }
+        catch
+        {
+            // Keep manual/saved selection if offline on dialog open.
+        }
+    }
+
+    private void PopulateLanguagesDropdown(IReadOnlyList<LanguageOption> languages)
+    {
+        var osPreferred = AppSettings.GetPreferredOsLanguageCodes();
+        var currentCsv = _languagesDropdown.GetSelectedCodesCsv();
+        var selected = string.IsNullOrWhiteSpace(currentCsv)
+            ? AppSettings.GetDefaultLanguages()
+            : currentCsv
+                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .ToList();
+
+        _languagesDropdown.Populate(languages, osPreferred, selected);
     }
 
     private AppSettings BuildSettingsFromInputs()
     {
         return new AppSettings
         {
-            ApiKey = _apiKeyBox.Text.Trim(),
+            ApiKey = AppSettings.GetBuiltInApiKey(),
             Username = _usernameBox.Text.Trim(),
             Password = _passwordBox.Text,
-            Languages = _languagesBox.Text.Trim(),
-            ApiUrl = string.IsNullOrWhiteSpace(_apiUrlBox.Text)
-                ? AppSettings.DefaultApiUrl
-                : _apiUrlBox.Text.Trim().TrimEnd('/')
+            Languages = _languagesDropdown.GetSelectedCodesCsv(),
+            RenameAsFile = _initialSettings.RenameAsFile,
+            ApiUrl = AppSettings.DefaultApiUrl
         };
     }
 
-    private async void TestButton_Click(object? sender, EventArgs e)
+    private async void CheckButton_Click(object? sender, EventArgs e)
     {
         var candidate = BuildSettingsFromInputs();
-        _testButton.Enabled = false;
+        _checkButton.Enabled = false;
         _saveButton.Enabled = false;
         Cursor = Cursors.WaitCursor;
 
         try
         {
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-            await _client.TestConnectionAsync(candidate, cts.Token);
-            MessageBox.Show(this, "Connection succeeded.", "Test Connection", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            var languages = await _client.FetchLanguagesAsync(candidate.ApiKey, candidate.ApiUrl, cts.Token);
+            PopulateLanguagesDropdown(languages);
+
+            var statusMessage = $"Connection OK ({languages.Count} supported languages loaded).";
+            if (!string.IsNullOrWhiteSpace(candidate.Username) && !string.IsNullOrWhiteSpace(candidate.Password))
+            {
+                var (_, allowed) = await _client.LoginAsync(candidate, cts.Token, forceRefresh: true);
+                statusMessage += allowed is int quota
+                    ? $"\nLogin succeeded (daily download quota: {quota})."
+                    : "\nLogin succeeded.";
+            }
+
+            MessageBox.Show(
+                this,
+                statusMessage,
+                "Connect",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Information);
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, ex.Message, "Test Connection Failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(this, ex.Message, "Connect Failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
         finally
         {
-            _testButton.Enabled = true;
+            UpdateConnectButtonState();
             _saveButton.Enabled = true;
             Cursor = Cursors.Default;
         }
