@@ -1,6 +1,8 @@
-<p align="center">
-  <img src="Assets/logo.png" alt="SubMe logo" />
-</p>
+<div align="center">
+
+![SubMe logo](Assets/logo.png)
+
+</div>
 
 <h1 align="center">SubMe</h1>
 
